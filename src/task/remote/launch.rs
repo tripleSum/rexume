@@ -60,12 +60,14 @@ pub(in crate::task) fn start(
         )?;
         read::<Result<(), String>>(&channel.io)?.map_err(refused)?;
         progress = Progress::Creating;
+        let proxy_cmd = json!(["rexume", "remote-worker", plan.operation]);
         let (block, window) = local::create(
+            &store,
             &mut owner,
             &session,
             id,
             spec,
-            json!(["rexume", "remote-worker", plan.operation]),
+            proxy_cmd,
             Some(&host_id),
         )?;
         progress = Progress::Created(block.clone());
@@ -105,18 +107,24 @@ pub(in crate::task) fn start(
         );
         Ok(json!({"version":1,"id":id,"worker":block,"remote":super::describe(store.conn(),id)?}))
     };
-    let result = launch();
-    result.or_else(|error| {
-        let scope: Option<String> = store
-            .conn()
-            .query_row(
-                "SELECT scope_id FROM scope_member WHERE task_id = ?1",
-                [id],
-                |row| row.get(0),
-            )
-            .optional()?;
-        Err(error.context(progress.outcome(id, scope.as_deref())))
-    })
+    launch().or_else(|error| fail_launch(&store, id, &progress, error))
+}
+
+fn fail_launch(
+    store: &Store,
+    id: &str,
+    progress: &Progress,
+    error: anyhow::Error,
+) -> Result<Value> {
+    let scope: Option<String> = store
+        .conn()
+        .query_row(
+            "SELECT scope_id FROM scope_member WHERE task_id = ?1",
+            [id],
+            |row| row.get(0),
+        )
+        .optional()?;
+    Err(error.context(progress.outcome(id, scope.as_deref())))
 }
 
 fn check(spec: &Launch<'_>, remote: &Remote) -> Result<()> {

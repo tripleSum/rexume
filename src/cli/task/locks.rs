@@ -11,7 +11,7 @@ use super::{Command, control};
 pub(super) fn acquire(command: &Command, dir: &Path) -> Result<Vec<Lock>> {
     let ids = match command {
         Command::Scope(_)
-        | Command::Start { .. }
+        | Command::Start(_)
         | Command::Add { .. }
         | Command::Lookup { .. }
         | Command::List => return Ok(Vec::new()),

@@ -17,6 +17,9 @@ use crate::event::Queue;
 use crate::rex::{Rex, items, require_str};
 use crate::store::Store;
 
+mod split;
+pub use split::{Split, SplitDirection};
+
 pub struct Remote {
     pub host: String,
     pub session: String,
@@ -30,6 +33,7 @@ pub struct Launch<'a> {
     pub title: &'a str,
     pub cwd: &'a Path,
     pub tab: Option<&'a str>,
+    pub split: Option<Split<'a>>,
     pub once: bool,
     pub result_file: Option<&'a Path>,
     pub keep_pane: bool,
@@ -97,6 +101,7 @@ fn mute(rex: &mut Rex, session: &str, window: &str) -> Result<()> {
 }
 
 pub(super) fn create(
+    store: &Store,
     owner: &mut Caller,
     session: &str,
     id: &str,
@@ -111,6 +116,11 @@ pub(super) fn create(
     });
     if let Some(host) = host {
         block["host"] = json!(host);
+    }
+    if let Some(split_spec) = spec.split
+        && let Some(resolved) = split::resolve(store, owner, session, split_spec)?
+    {
+        return split::create(owner, session, id, block, &resolved);
     }
     if let Some(tab) = spec.tab {
         let reply = owner.rex.call(
@@ -206,6 +216,7 @@ pub fn start(dir: &Path, id: &str, spec: &Launch<'_>) -> Result<Value> {
     queue.read(listener.as_fd(), 0)?;
     reserve(&mut store, &owner, id, spec)?;
     let (block, window) = create(
+        &store,
         &mut owner,
         &session,
         id,

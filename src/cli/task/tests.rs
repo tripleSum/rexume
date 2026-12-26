@@ -94,3 +94,32 @@ fn a_batch_wait_cannot_silently_ignore_questions() {
         );
     }
 }
+
+#[test]
+fn split_placement_flags_validate_conflicts_and_anchor() {
+    use clap::Parser;
+    let parse = |extra: &[&str]| {
+        super::super::Args::try_parse_from(
+            [
+                "rexume",
+                "task",
+                "start",
+                "--title",
+                "run",
+                "--key",
+                "s1",
+                "--interactive",
+            ]
+            .into_iter()
+            .chain(extra.iter().copied())
+            .chain(["--", "claude", "hi"]),
+        )
+    };
+    for dir in ["auto", "right", "below", "left", "above"] {
+        assert!(parse(&["--split", dir]).is_ok(), "{dir}");
+    }
+    assert!(parse(&["--split", "below", "--anchor", "block:1"]).is_ok());
+    assert!(parse(&["--split", "auto", "--tab", "Review"]).is_err());
+    assert!(parse(&["--anchor", "block:1"]).is_err());
+    assert!(parse(&["--split", "right", "--anchor", ""]).is_err());
+}

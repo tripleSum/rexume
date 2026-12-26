@@ -52,7 +52,7 @@ pub use handoff::handoff;
 pub use notice::{orphaned_sends, undelivered};
 pub use register::{MESSAGE_LIMIT, NewTask, add, next, refuse_too_large, send};
 pub use snapshot::sweep as sweep_snapshots;
-pub use start::{Launch, Remote, lookup, start, worker};
+pub use start::{Launch, Remote, Split, SplitDirection, lookup, start, worker};
 pub use wait::{Returned, WaitMode, wait};
 
 pub const VERSION: u32 = 1;

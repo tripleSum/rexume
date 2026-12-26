@@ -22,6 +22,7 @@ mod remote;
 mod run;
 mod scope;
 mod snapshot;
+mod split;
 mod start;
 
 use orchestration::Orchestration;

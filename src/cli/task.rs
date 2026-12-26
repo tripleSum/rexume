@@ -15,7 +15,7 @@ const TIMED_OUT: u8 = 124;
 
 pub(super) const EXAMPLES: &str = "\
 Examples:
-  rexume task start --key parser-1 --title review --interactive -- claude 'Review the parser'
+  rexume task start --key parser-1 --title review --split auto --interactive -- claude 'Review'
   rexume task add --worker \"$WORKER_BLOCK\" --title 'review the parser'
   rexume task add --worker \"$WORKER_BLOCK\" --title 'run the suite' --result-file /tmp/suite.md
   rexume task wait ID --timeout 300
@@ -44,52 +44,8 @@ pub(super) enum Command {
     /// Group local delegations and transfer their coordination
     #[command(subcommand)]
     Scope(scope::Command),
-    /// Register a worker before running it in a detached pane or a background tab
-    Start {
-        /// Unique request key for this owner, retained even after a failed launch
-        #[arg(long)]
-        key: String,
-        /// Group this delegation with the work in SCOPE
-        #[arg(long)]
-        scope: Option<String>,
-        /// Task title and worker pane label
-        #[arg(long, value_parser = NonEmptyStringValueParser::new())]
-        title: String,
-        /// Worker directory (defaults to this process's working directory)
-        #[arg(long)]
-        cwd: Option<PathBuf>,
-        /// Paired Rex host label for a single remote round
-        #[arg(long, requires_all = ["cwd", "revision", "channel_session"])]
-        host: Option<String>,
-        /// Full Git HEAD expected in the executor's working tree
-        #[arg(long, requires = "host")]
-        revision: Option<String>,
-        /// Existing executor session ID for the socket forward only
-        #[arg(long, requires = "host")]
-        channel_session: Option<String>,
-        /// Open a background tab with this name instead of a detached pane
-        #[arg(long, value_name = "NAME", value_parser = NonEmptyStringValueParser::new())]
-        tab: Option<String>,
-        /// Release a detached run on success without acknowledging its result
-        #[arg(long, requires = "result_file", conflicts_with_all = ["tab", "keep_pane"])]
-        once: bool,
-        /// Collect the first turn of an interactive agent
-        #[arg(
-            long,
-            required_unless_present = "result_file",
-            conflicts_with = "result_file"
-        )]
-        interactive: bool,
-        /// Collect an unused absolute file path after exit zero
-        #[arg(long, value_name = "PATH", value_parser = absolute_path)]
-        result_file: Option<PathBuf>,
-        /// Leave the worker's pane open after release
-        #[arg(long)]
-        keep_pane: bool,
-        /// Program and arguments, passed directly after --
-        #[arg(last = true, required = true, num_args=1.., value_name="COMMAND")]
-        command: Vec<String>,
-    },
+    /// Register a worker before running it in a split, detached pane, or background tab
+    Start(input::StartArgs),
     /// Find the task ID reserved by this conversation, even if registration failed
     Lookup {
         /// Request key passed to task start
@@ -264,42 +220,7 @@ pub(super) fn run(command: Command, dir: &Path) -> Result<(Value, u8)> {
     let _locks = locks::acquire(&command, dir)?;
     let value = match command {
         Command::Scope(command) => return scope::run(dir, command),
-        Command::Start {
-            scope,
-            key,
-            title,
-            cwd,
-            host,
-            revision,
-            channel_session,
-            tab,
-            once,
-            interactive: _,
-            result_file,
-            keep_pane,
-            command,
-        } => {
-            let (cwd, remote) = destination(cwd, host, channel_session, revision)?;
-            let meta = meta(std::env::var_os("REXUME_TASK_META"))?;
-            let (id, _lock) = locks::reserve(dir)?;
-            task::start(
-                dir,
-                &id,
-                &task::Launch {
-                    remote,
-                    key: &key,
-                    scope: scope.as_deref(),
-                    title: &title,
-                    cwd: &cwd,
-                    tab: tab.as_deref(),
-                    once,
-                    result_file: result_file.as_deref(),
-                    keep_pane,
-                    command: &command,
-                    meta: &meta,
-                },
-            )
-        }
+        Command::Start(start) => input::run_start(dir, start),
         Command::Lookup { key } => task::lookup(dir, &key),
         Command::Keep(task) => task::protect(dir, &task.id),
         Command::Handoff { task, to } => task::handoff(dir, &task.id, &to),
@@ -373,7 +294,7 @@ fn exit_status(returned: task::Returned) -> u8 {
 }
 
 mod input;
-use input::{absolute_path, destination, meta};
+use input::{absolute_path, meta};
 mod control;
 mod locks;
 mod scope;

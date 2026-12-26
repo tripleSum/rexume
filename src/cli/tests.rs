@@ -115,7 +115,7 @@ fn an_acp_agent_is_a_workers_command_with_its_own_separator() {
     let start = "rexume task start --key k --title t --interactive -- \
                  rexume acp 'Review the diff' -- qwen --acp";
     let Command::Task {
-        command: task::Command::Start { command, .. },
+        command: task::Command::Start(args),
         ..
     } = Args::try_parse_from(shlex::split(start).unwrap())
         .unwrap()
@@ -125,7 +125,7 @@ fn an_acp_agent_is_a_workers_command_with_its_own_separator() {
     };
     let Command::Acp {
         prompt, command, ..
-    } = Args::try_parse_from(command).unwrap().command
+    } = Args::try_parse_from(args.command).unwrap().command
     else {
         panic!("{start}");
     };
