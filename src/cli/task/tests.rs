@@ -119,7 +119,24 @@ fn split_placement_flags_validate_conflicts_and_anchor() {
         assert!(parse(&["--split", dir]).is_ok(), "{dir}");
     }
     assert!(parse(&["--split", "below", "--anchor", "block:1"]).is_ok());
+    assert!(parse(&["--split", "auto", "--max-splits", "2"]).is_ok());
+    assert!(parse(&["--split", "auto", "--max-splits", "0"]).is_err());
+    assert!(parse(&["--max-splits", "2"]).is_err());
     assert!(parse(&["--split", "auto", "--tab", "Review"]).is_err());
     assert!(parse(&["--anchor", "block:1"]).is_err());
     assert!(parse(&["--split", "right", "--anchor", ""]).is_err());
+}
+
+#[test]
+fn task_diff_parses_round_allow_globs_and_patch() {
+    use clap::Parser;
+    let parsed = super::super::Args::try_parse_from([
+        "rexume", "task", "diff", "t1", "--round", "2", "--allow", "src/**", "--allow", "tests/",
+        "--patch",
+    ]);
+    assert!(parsed.is_ok());
+    assert!(
+        super::super::Args::try_parse_from(["rexume", "task", "diff", "t1", "--allow", ""])
+            .is_err()
+    );
 }

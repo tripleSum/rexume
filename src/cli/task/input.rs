@@ -1,4 +1,5 @@
 use std::ffi::OsString;
+use std::num::NonZeroUsize;
 use std::path::{Path, PathBuf};
 
 use crate::task;
@@ -45,6 +46,9 @@ pub(in crate::cli) struct StartArgs {
         value_parser = NonEmptyStringValueParser::new()
     )]
     pub(super) anchor: Option<String>,
+    /// Maximum open split workers in the caller's tab before `--split auto` overflows to detached
+    #[arg(long, value_name = "N", requires = "split")]
+    pub(super) max_splits: Option<NonZeroUsize>,
     /// Release a detached run on success without acknowledging its result
     #[arg(long, requires = "result_file", conflicts_with_all = ["tab", "keep_pane"])]
     pub(super) once: bool,
@@ -66,6 +70,30 @@ pub(in crate::cli) struct StartArgs {
     pub(in crate::cli) command: Vec<String>,
 }
 
+#[derive(clap::Args)]
+pub(in crate::cli) struct DiffArgs {
+    #[command(flatten)]
+    pub(super) task: super::TaskId,
+    #[command(flatten)]
+    pub(super) round: super::Round,
+    /// Glob pattern of paths allowed to change (repeatable; unmatched paths go to out_of_scope)
+    #[arg(long, value_name = "GLOB", value_parser = NonEmptyStringValueParser::new())]
+    pub(super) allow: Vec<String>,
+    /// Include the unified diff patch text in the JSON output
+    #[arg(long)]
+    pub(super) patch: bool,
+}
+
+pub(super) fn run_diff(dir: &Path, args: DiffArgs) -> Result<Value> {
+    task::diff(
+        dir,
+        &args.task.id,
+        args.round.round,
+        &args.allow,
+        args.patch,
+    )
+}
+
 pub(super) fn run_start(dir: &Path, args: StartArgs) -> Result<Value> {
     let (cwd, remote) = destination(args.cwd, args.host, args.channel_session, args.revision)?;
     let meta = meta(std::env::var_os("REXUME_TASK_META"))?;
@@ -73,6 +101,9 @@ pub(super) fn run_start(dir: &Path, args: StartArgs) -> Result<Value> {
     let split = args.split.map(|direction| task::Split {
         direction,
         anchor: args.anchor.as_deref(),
+        max_splits: args
+            .max_splits
+            .map_or(task::DEFAULT_MAX_SPLITS, NonZeroUsize::get),
     });
     task::start(
         dir,

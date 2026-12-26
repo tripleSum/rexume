@@ -19,6 +19,7 @@ pub(super) fn acquire(command: &Command, dir: &Path) -> Result<Vec<Lock>> {
         Command::Handoff { task, .. }
         | Command::Keep(task)
         | Command::Show { task, .. }
+        | Command::Diff(super::input::DiffArgs { task, .. })
         | Command::Reconnect { task, .. }
         | Command::Next(task)
         | Command::Send { task, .. }

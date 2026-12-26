@@ -18,7 +18,7 @@ use crate::rex::{Rex, items, require_str};
 use crate::store::Store;
 
 mod split;
-pub use split::{Split, SplitDirection};
+pub use split::{DEFAULT_MAX_SPLITS, Split, SplitDirection};
 
 pub struct Remote {
     pub host: String,

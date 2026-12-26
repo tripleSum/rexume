@@ -1,4 +1,5 @@
 mod command;
+mod diff;
 mod filter;
 mod index;
 mod pack;
@@ -15,6 +16,7 @@ use std::time::Duration;
 use anyhow::{Context, Result, bail};
 
 use command::Isolation;
+pub use diff::{Changed, diff_tree_names, diff_tree_patch};
 use filter::Filters;
 use run::Git;
 pub use run::{Blocked, Stopped};

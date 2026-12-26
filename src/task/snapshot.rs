@@ -6,7 +6,9 @@ use rusqlite::{Connection, OptionalExtension, Transaction, params};
 use serde::Serialize;
 use serde_json::Value;
 
+mod diff;
 mod space;
+pub use diff::diff;
 
 use super::CURRENT_ROUND;
 use crate::git;

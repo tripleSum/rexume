@@ -46,13 +46,13 @@ pub fn launch_flags(argv: &[String]) -> Option<Vec<String>> {
             "server" | "hub" | "remote-agent" | "p" | "print" | "prompt" | "settings" => {
                 return None;
             }
-            "sandbox" => kept.push(arg.clone()),
-            "mode" | "model" | "effort" | "agent" => {
+            "sandbox" | "dangerously-skip-permissions" => kept.push(arg.clone()),
+            "mode" | "model" | "effort" | "agent" | "add-dir" => {
                 let value = value.or_else(|| args.next().map(String::as_str))?;
                 kept.push(format!("--{name}={value}"));
             }
-            "i" | "prompt-interactive" | "r" | "conversation" | "resume" | "add-dir"
-            | "project" | "log-file"
+            "i" | "prompt-interactive" | "r" | "conversation" | "resume" | "project"
+            | "log-file"
                 if value.is_none() =>
             {
                 args.next();

@@ -132,6 +132,28 @@ fn a_round_is_snapshotted_at_registration_and_at_the_owners_next_command() {
     );
     git(&repo, &["add", "-A"]);
     assert_eq!(after, git(&repo, &["write-tree"]));
+
+    // Exercise `rexume task diff` with --allow scope checking and --patch output.
+    let diff_out = task(
+        &server,
+        &state,
+        &owner,
+        &["diff", id, "--allow", "a.txt", "--patch"],
+    );
+    assert_eq!(diff_out["round"].as_i64(), Some(1));
+    assert_eq!(diff_out["out_of_scope"], serde_json::json!(["b.txt"]));
+    let patch_text = diff_out["patch"].as_str().unwrap();
+    assert!(
+        patch_text.contains("\n+changed\n") && patch_text.contains("\n+new\n"),
+        "{patch_text}"
+    );
+    let clean = task(
+        &server,
+        &state,
+        &owner,
+        &["diff", id, "--allow", "a.txt", "--allow", "b.txt"],
+    );
+    assert_eq!(clean["out_of_scope"], serde_json::json!([]));
 }
 
 #[test]

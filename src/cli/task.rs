@@ -21,6 +21,7 @@ Examples:
   rexume task wait ID --timeout 300
   rexume task wait ID1 ID2 --any
   rexume task show ID --round 2
+  rexume task diff ID --allow 'src/**'
   rexume task send ID --message-file /tmp/next-step.md
   rexume task next ID
   rexume task release ID";
@@ -119,6 +120,8 @@ pub(super) enum Command {
         #[command(flatten)]
         round: Round,
     },
+    /// Compare a task round's before/after Git snapshots and check allowed path globs
+    Diff(input::DiffArgs),
     /// Wait until the task's open or latest round finishes or its worker blocks, then show it
     ///
     /// Exits 3 on a block not listed with --seen, or 124 on timeout. With --any or --all, prints a summary
@@ -252,6 +255,7 @@ pub(super) fn run(command: Command, dir: &Path) -> Result<(Value, u8)> {
             channel_session,
         } => task::remote::resume(dir, &task.id, channel_session.as_deref()),
         Command::Show { task, round } => task::show(dir, &task.id, round.round),
+        Command::Diff(diff) => input::run_diff(dir, diff),
         Command::Wait {
             ids,
             any,

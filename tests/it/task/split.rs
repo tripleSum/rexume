@@ -10,6 +10,36 @@ fn block_entry<'a>(list: &'a Value, block: &str) -> Option<&'a Value> {
         .find(|entry| entry["block_id"] == block)
 }
 
+fn assert_balanced_three_splits(view: &Value, owner_window: &str, owner: &str, workers: &[String]) {
+    let window = view["windows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|win| win["window_id"] == owner_window)
+        .unwrap();
+    assert_eq!(window["focused_block_id"], owner);
+    let root = &window["layers"][0]["layout"];
+    assert_eq!(root["split"]["direction"], "horizontal");
+    assert_eq!(root["split"]["before"]["block_id"], owner);
+    let right = &root["split"]["after"]["split"];
+    assert_eq!(right["direction"], "vertical");
+    assert_eq!(right["before"]["block_id"], workers[0]);
+    let outer_ratio = right["ratio"].as_f64().unwrap();
+    assert!(
+        (outer_ratio - 1.0 / 3.0).abs() < 0.02,
+        "expected ~1/3 ratio on top vertical split, got {outer_ratio}"
+    );
+    let lower = &right["after"]["split"];
+    assert_eq!(lower["direction"], "vertical");
+    assert_eq!(lower["before"]["block_id"], workers[1]);
+    assert_eq!(lower["after"]["block_id"], workers[2]);
+    let inner_ratio = lower["ratio"].as_f64().unwrap();
+    assert!(
+        (inner_ratio - 0.5).abs() < 0.02,
+        "expected ~0.5 ratio on lower vertical split, got {inner_ratio}"
+    );
+}
+
 #[test]
 #[ignore = "needs a Rex server"]
 fn split_auto_places_first_right_then_below_and_closes_on_release() {
@@ -24,8 +54,8 @@ fn split_auto_places_first_right_then_below_and_closes_on_release() {
         .unwrap()
         .to_owned();
 
-    // Start from a single-pane owner window so we exercise both branches of `--split auto`:
-    // first worker splits right of owner; second worker stacks below the first worker.
+    // Start from a single-pane owner window to verify all `--split auto` phases:
+    // s1 right of owner, s2 below s1, s3 below s2 with equal 1/3 rebalance, s4 overflows detached.
     call(&["abandon", &w.id]);
     call(&["release", &w.id]);
     super::wait_until("initial worker pane to close", super::WAIT, || {
@@ -36,7 +66,7 @@ fn split_auto_places_first_right_then_below_and_closes_on_release() {
 
     let mut ids = Vec::new();
     let mut workers = Vec::new();
-    for key in ["s1", "s2"] {
+    for (idx, key) in ["s1", "s2", "s3", "s4"].into_iter().enumerate() {
         let output = w.state.join(key);
         let path = output.to_str().unwrap();
         let started = call(&[
@@ -59,37 +89,37 @@ fn split_auto_places_first_right_then_below_and_closes_on_release() {
         ]);
         let worker = started["worker"].as_str().unwrap().to_owned();
         let entry = block_entry(&list_blocks(), &worker).unwrap().clone();
-        assert_eq!(entry["placement"], "placed");
-        assert_eq!(entry["window_id"], owner_window);
+        if idx < 3 {
+            assert_eq!(entry["placement"], "placed");
+            assert_eq!(entry["window_id"], owner_window);
+        } else {
+            assert_eq!(entry["placement"], "detached");
+            assert!(entry["window_id"].is_null());
+        }
         ids.push(started["id"].as_str().unwrap().to_owned());
         workers.push(worker);
     }
 
-    let summary = call(&["wait", &ids[0], &ids[1], "--all", "--timeout", "15"]);
+    let summary = call(&[
+        "wait",
+        &ids[0],
+        &ids[1],
+        &ids[2],
+        &ids[3],
+        "--all",
+        "--timeout",
+        "15",
+    ]);
     assert_eq!(summary["reason"], "finished");
 
-    // Verify layout inside the owner's window: horizontal split at root, vertical split on the right.
     let view = w
         .server
         .call("session.view", &json!({ "session_id": w.session }));
-    let window = view["windows"]
-        .as_array()
-        .unwrap()
-        .iter()
-        .find(|win| win["window_id"] == owner_window)
-        .unwrap();
-    assert_eq!(window["focused_block_id"], w.owner);
-    let root = &window["layers"][0]["layout"];
-    assert_eq!(root["split"]["direction"], "horizontal");
-    assert_eq!(root["split"]["before"]["block_id"], w.owner);
-    let right = &root["split"]["after"]["split"];
-    assert_eq!(right["direction"], "vertical");
-    assert_eq!(right["before"]["block_id"], workers[0]);
-    assert_eq!(right["after"]["block_id"], workers[1]);
+    assert_balanced_three_splits(&view, &owner_window, &w.owner, &workers);
 
     for (id, worker) in ids.iter().zip(workers.iter()) {
         call(&["release", id]);
-        super::wait_until("the split worker pane to close", super::WAIT, || {
+        super::wait_until("the worker pane to close", super::WAIT, || {
             let shown = call(&["show", id]);
             (shown["pane"]["state"] == "closed").then_some(())
         });

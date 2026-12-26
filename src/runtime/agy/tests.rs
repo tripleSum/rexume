@@ -23,8 +23,14 @@ fn only_the_first_invocation_of_a_standalone_root_turn_reports() -> Result<()> {
     };
     assert_eq!(flags("agy -c"), Some(vec![]));
     assert_eq!(
-        flags("agy -r story -i --print --sandbox --mode plan --model=m").unwrap(),
-        ["--sandbox", "--mode=plan", "--model=m"]
+        flags("agy -r story -i --print --sandbox --dangerously-skip-permissions --mode plan --model=m --add-dir /extra").unwrap(),
+        [
+            "--sandbox",
+            "--dangerously-skip-permissions",
+            "--mode=plan",
+            "--model=m",
+            "--add-dir=/extra"
+        ]
     );
     for cmd in [
         "agy --server=local",

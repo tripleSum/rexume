@@ -51,8 +51,8 @@ pub use gone::{block_gone, end_left_to_server};
 pub use handoff::handoff;
 pub use notice::{orphaned_sends, undelivered};
 pub use register::{MESSAGE_LIMIT, NewTask, add, next, refuse_too_large, send};
-pub use snapshot::sweep as sweep_snapshots;
-pub use start::{Launch, Remote, Split, SplitDirection, lookup, start, worker};
+pub use snapshot::{diff, sweep as sweep_snapshots};
+pub use start::{DEFAULT_MAX_SPLITS, Launch, Remote, Split, SplitDirection, lookup, start, worker};
 pub use wait::{Returned, WaitMode, wait};
 
 pub const VERSION: u32 = 1;
