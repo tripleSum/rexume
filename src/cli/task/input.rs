@@ -46,7 +46,7 @@ pub(in crate::cli) struct StartArgs {
         value_parser = NonEmptyStringValueParser::new()
     )]
     pub(super) anchor: Option<String>,
-    /// Maximum open split workers in the caller's tab before `--split auto` overflows to detached
+    /// Max open tiled split workers in the tab before `--split auto` uses a minimized floating layer
     #[arg(long, value_name = "N", requires = "split")]
     pub(super) max_splits: Option<NonZeroUsize>,
     /// Release a detached run on success without acknowledging its result

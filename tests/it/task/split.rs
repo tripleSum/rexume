@@ -18,7 +18,9 @@ fn assert_balanced_three_splits(view: &Value, owner_window: &str, owner: &str, w
         .find(|win| win["window_id"] == owner_window)
         .unwrap();
     assert_eq!(window["focused_block_id"], owner);
-    let root = &window["layers"][0]["layout"];
+    let layers = window["layers"].as_array().unwrap();
+    let tiled = layers.iter().find(|l| l["kind"] == "tiled").unwrap();
+    let root = &tiled["layout"];
     assert_eq!(root["split"]["direction"], "horizontal");
     assert_eq!(root["split"]["before"]["block_id"], owner);
     let right = &root["split"]["after"]["split"];
@@ -38,6 +40,16 @@ fn assert_balanced_three_splits(view: &Value, owner_window: &str, owner: &str, w
         (inner_ratio - 0.5).abs() < 0.02,
         "expected ~0.5 ratio on lower vertical split, got {inner_ratio}"
     );
+    let floating = layers
+        .iter()
+        .find(|l| {
+            l["kind"] == "floating"
+                && l["blocks"]
+                    .as_array()
+                    .is_some_and(|bs| bs.iter().any(|b| b["block_id"] == workers[3]))
+        })
+        .expect("4th worker should overflow into a floating layer in the same window");
+    assert_eq!(floating["state"], "minimized");
 }
 
 #[test]
@@ -55,7 +67,7 @@ fn split_auto_places_first_right_then_below_and_closes_on_release() {
         .to_owned();
 
     // Start from a single-pane owner window to verify all `--split auto` phases:
-    // s1 right of owner, s2 below s1, s3 below s2 with equal 1/3 rebalance, s4 overflows detached.
+    // s1 right of owner, s2 below s1, s3 below s2 with equal 1/3 rebalance, s4 minimized floating.
     call(&["abandon", &w.id]);
     call(&["release", &w.id]);
     super::wait_until("initial worker pane to close", super::WAIT, || {
@@ -66,7 +78,7 @@ fn split_auto_places_first_right_then_below_and_closes_on_release() {
 
     let mut ids = Vec::new();
     let mut workers = Vec::new();
-    for (idx, key) in ["s1", "s2", "s3", "s4"].into_iter().enumerate() {
+    for key in ["s1", "s2", "s3", "s4"] {
         let output = w.state.join(key);
         let path = output.to_str().unwrap();
         let started = call(&[
@@ -89,13 +101,8 @@ fn split_auto_places_first_right_then_below_and_closes_on_release() {
         ]);
         let worker = started["worker"].as_str().unwrap().to_owned();
         let entry = block_entry(&list_blocks(), &worker).unwrap().clone();
-        if idx < 3 {
-            assert_eq!(entry["placement"], "placed");
-            assert_eq!(entry["window_id"], owner_window);
-        } else {
-            assert_eq!(entry["placement"], "detached");
-            assert!(entry["window_id"].is_null());
-        }
+        assert_eq!(entry["placement"], "placed");
+        assert_eq!(entry["window_id"], owner_window);
         ids.push(started["id"].as_str().unwrap().to_owned());
         workers.push(worker);
     }

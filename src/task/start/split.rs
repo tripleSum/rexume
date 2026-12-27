@@ -1,3 +1,5 @@
+use std::collections::HashSet;
+
 use anyhow::{Result, bail};
 use rusqlite::params;
 use serde_json::{Value, json};
@@ -6,13 +8,17 @@ use super::super::caller::Caller;
 use crate::rex::{items, require_str, str_at};
 use crate::store::Store;
 
-/// Default cap on open worker split panes in a tab before `--split auto` overflows to detached.
+/// Default cap on open tiled worker split panes in a tab before `--split auto` overflows into a
+/// minimized floating layer in the same tab.
 pub const DEFAULT_MAX_SPLITS: usize = 3;
+
+/// Bounds `[x, y, w, h]` used when expanding an overflow floating worker over the right column.
+const FLOATING_BOUNDS: [f64; 4] = [0.52, 0.08, 0.44, 0.78];
 
 /// Where a split worker is placed relative to an existing pane in the caller's tab.
 #[derive(Clone, Copy, Debug, PartialEq, Eq, clap::ValueEnum)]
 pub enum SplitDirection {
-    /// First worker splits right of the caller; later workers stack below the latest worker
+    /// First worker splits right of the caller; later workers stack below up to `--max-splits`
     Auto,
     /// Split to the right of the anchor pane
     Right,
@@ -31,12 +37,17 @@ pub struct Split<'a> {
     pub max_splits: usize,
 }
 
-pub(super) struct Resolved {
-    pub anchor_id: String,
-    pub window_id: String,
-    pub direction: &'static str,
-    pub side: &'static str,
-    pub stack: Vec<String>,
+pub(super) enum Resolved {
+    Split {
+        anchor_id: String,
+        window_id: String,
+        direction: &'static str,
+        side: &'static str,
+        stack: Vec<String>,
+    },
+    Floating {
+        window_id: String,
+    },
 }
 
 fn split_axes(direction: SplitDirection) -> (&'static str, &'static str) {
@@ -48,20 +59,50 @@ fn split_axes(direction: SplitDirection) -> (&'static str, &'static str) {
     }
 }
 
-fn block_window(list: &Value, block_id: &str) -> Option<String> {
-    items(list, "/blocks")
-        .iter()
-        .find(|entry| str_at(entry, "/block_id") == Some(block_id))
-        .and_then(|entry| str_at(entry, "/window_id"))
-        .map(str::to_owned)
+fn block_window(view: &Value, block_id: &str) -> Option<String> {
+    for window in items(view, "/windows") {
+        let Some(window_id) = str_at(window, "/window_id") else {
+            continue;
+        };
+        for layer in items(window, "/layers") {
+            if items(layer, "/blocks")
+                .iter()
+                .any(|entry| str_at(entry, "/block_id") == Some(block_id))
+            {
+                return Some(window_id.to_owned());
+            }
+        }
+    }
+    None
 }
 
-fn open_workers_in_window(
+fn tiled_blocks_in_window(view: &Value, window_id: &str) -> HashSet<String> {
+    let mut blocks = HashSet::new();
+    for window in items(view, "/windows") {
+        if str_at(window, "/window_id") != Some(window_id) {
+            continue;
+        }
+        for layer in items(window, "/layers") {
+            if str_at(layer, "/kind") != Some("tiled") {
+                continue;
+            }
+            for entry in items(layer, "/blocks") {
+                if let Some(id) = str_at(entry, "/block_id") {
+                    blocks.insert(id.to_owned());
+                }
+            }
+        }
+    }
+    blocks
+}
+
+fn open_tiled_workers_in_window(
     store: &Store,
     owner: &Caller,
-    list: &Value,
+    view: &Value,
     window_id: &str,
 ) -> Result<Vec<String>> {
+    let tiled = tiled_blocks_in_window(view, window_id);
     let mut stmt = store.conn().prepare(
         "SELECT l.live_id
          FROM task t
@@ -79,10 +120,7 @@ fn open_workers_in_window(
     let mut workers = Vec::new();
     for row in rows {
         let live_id = row?;
-        if live_id != owner.block
-            && block_window(list, &live_id).as_deref() == Some(window_id)
-            && !workers.contains(&live_id)
-        {
+        if live_id != owner.block && tiled.contains(&live_id) && !workers.contains(&live_id) {
             workers.push(live_id);
         }
     }
@@ -112,18 +150,18 @@ pub(super) fn resolve(
     session: &str,
     split: Split<'_>,
 ) -> Result<Option<Resolved>> {
-    let list = owner
+    let view = owner
         .rex
-        .call("session.list_blocks", &json!({ "session_id": session }))?;
+        .call("session.view", &json!({ "session_id": session }))?;
     if let Some(anchor) = split.anchor {
-        let Some(window_id) = block_window(&list, anchor) else {
+        let Some(window_id) = block_window(&view, anchor) else {
             bail!("anchor pane {anchor} is not placed in a window of session {session}");
         };
         let (direction, side) = match split.direction {
             SplitDirection::Auto if anchor != owner.block => ("vertical", "after"),
             other => split_axes(other),
         };
-        return Ok(Some(Resolved {
+        return Ok(Some(Resolved::Split {
             anchor_id: anchor.to_owned(),
             window_id,
             direction,
@@ -131,18 +169,18 @@ pub(super) fn resolve(
             stack: Vec::new(),
         }));
     }
-    let owner_window = block_window(&list, &owner.block);
+    let owner_window = block_window(&view, &owner.block);
     match split.direction {
         SplitDirection::Auto => {
             let Some(window_id) = owner_window else {
                 return Ok(None);
             };
-            let existing = open_workers_in_window(store, owner, &list, &window_id)?;
+            let existing = open_tiled_workers_in_window(store, owner, &view, &window_id)?;
             if existing.len() >= split.max_splits {
-                return Ok(None);
+                return Ok(Some(Resolved::Floating { window_id }));
             }
             if let Some(latest) = existing.last().cloned() {
-                Ok(Some(Resolved {
+                Ok(Some(Resolved::Split {
                     anchor_id: latest,
                     window_id,
                     direction: "vertical",
@@ -150,7 +188,7 @@ pub(super) fn resolve(
                     stack: existing,
                 }))
             } else {
-                Ok(Some(Resolved {
+                Ok(Some(Resolved::Split {
                     anchor_id: owner.block.clone(),
                     window_id,
                     direction: "horizontal",
@@ -167,7 +205,7 @@ pub(super) fn resolve(
                 );
             };
             let (direction, side) = split_axes(explicit);
-            Ok(Some(Resolved {
+            Ok(Some(Resolved::Split {
                 anchor_id: owner.block.clone(),
                 window_id,
                 direction,
@@ -185,84 +223,75 @@ pub(super) fn create(
     block: Value,
     resolved: &Resolved,
 ) -> Result<(String, Option<String>)> {
-    let reply = owner.rex.call(
-        "session.new_split",
-        &json!({
-            "session_id": session,
-            "idempotency_key": id,
-            "anchor_id": resolved.anchor_id,
-            "direction": resolved.direction,
-            "side": resolved.side,
-            "focus": false,
-            "layout": { "block": block },
-        }),
-    )?;
-    let new_block = require_str(&reply, "/block_ids/0")?;
-    if resolved.stack.len() >= 2 {
-        let mut chain = resolved.stack.clone();
-        chain.push(new_block.clone());
-        for (before, after, ratio) in rebalance_steps(&chain) {
-            if let Err(e) = owner.rex.call(
-                "session.resize_pane",
+    match resolved {
+        Resolved::Split {
+            anchor_id,
+            window_id,
+            direction,
+            side,
+            stack,
+        } => {
+            let reply = owner.rex.call(
+                "session.new_split",
                 &json!({
                     "session_id": session,
-                    "direction": "vertical",
-                    "before_block_id": before,
-                    "after_block_id": after,
-                    "ratio": ratio,
+                    "idempotency_key": id,
+                    "anchor_id": anchor_id,
+                    "direction": direction,
+                    "side": side,
+                    "focus": false,
+                    "layout": { "block": block },
+                }),
+            )?;
+            let new_block = require_str(&reply, "/block_ids/0")?;
+            if stack.len() >= 2 {
+                let mut chain = stack.clone();
+                chain.push(new_block.clone());
+                for (before, after, ratio) in rebalance_steps(&chain) {
+                    if let Err(e) = owner.rex.call(
+                        "session.resize_pane",
+                        &json!({
+                            "session_id": session,
+                            "direction": "vertical",
+                            "before_block_id": before,
+                            "after_block_id": after,
+                            "ratio": ratio,
+                        }),
+                    ) {
+                        log::debug!("could not rebalance split ({before}, {after}): {e:#}");
+                    }
+                }
+            }
+            Ok((new_block, Some(window_id.clone())))
+        }
+        Resolved::Floating { window_id } => {
+            let reply = owner.rex.call(
+                "session.new_layer",
+                &json!({
+                    "session_id": session,
+                    "window_id": window_id,
+                    "idempotency_key": id,
+                    "bounds": FLOATING_BOUNDS,
+                    "focus": false,
+                    "layout": { "block": block },
+                }),
+            )?;
+            let new_block = require_str(&reply, "/block_ids/0")?;
+            let layer_id = require_str(&reply, "/layer_id")?;
+            if let Err(e) = owner.rex.call(
+                "session.set_layer_state",
+                &json!({
+                    "session_id": session,
+                    "layer_id": layer_id,
+                    "state": "minimized",
                 }),
             ) {
-                log::debug!("could not rebalance split ({before}, {after}): {e:#}");
+                log::debug!("could not minimize overflow floating layer {layer_id}: {e:#}");
             }
+            Ok((new_block, Some(window_id.clone())))
         }
     }
-    Ok((new_block, Some(resolved.window_id.clone())))
 }
 
 #[cfg(test)]
-mod tests {
-    use super::*;
-
-    #[test]
-    fn split_axes_match_rex_session_new_split_schema() {
-        assert_eq!(split_axes(SplitDirection::Auto), ("horizontal", "after"));
-        assert_eq!(split_axes(SplitDirection::Right), ("horizontal", "after"));
-        assert_eq!(split_axes(SplitDirection::Below), ("vertical", "after"));
-        assert_eq!(split_axes(SplitDirection::Left), ("horizontal", "before"));
-        assert_eq!(split_axes(SplitDirection::Above), ("vertical", "before"));
-    }
-
-    #[test]
-    fn block_window_finds_placed_and_ignores_detached() {
-        let list = json!({
-            "blocks": [
-                { "block_id": "block:a", "window_id": "window:1" },
-                { "block_id": "block:b", "window_id": null }
-            ]
-        });
-        assert_eq!(block_window(&list, "block:a").as_deref(), Some("window:1"));
-        assert_eq!(block_window(&list, "block:b"), None);
-        assert_eq!(block_window(&list, "block:missing"), None);
-    }
-
-    #[test]
-    fn rebalance_steps_divide_stack_into_equal_heights() {
-        let two = ["b1", "b2"].map(str::to_owned);
-        assert!(rebalance_steps(&two).is_empty());
-
-        let three = ["b1", "b2", "b3"].map(str::to_owned);
-        let steps = rebalance_steps(&three);
-        assert_eq!(steps.len(), 2);
-        assert_eq!((steps[0].0, steps[0].1), ("b1", "b2"));
-        assert!((steps[0].2 - 1.0 / 3.0).abs() < 1e-9);
-        assert_eq!((steps[1].0, steps[1].1), ("b2", "b3"));
-        assert!((steps[1].2 - 0.5).abs() < 1e-9);
-
-        let four = ["b1", "b2", "b3", "b4"].map(str::to_owned);
-        let steps = rebalance_steps(&four);
-        assert_eq!(steps.len(), 3);
-        assert!((steps[0].2 - 0.25).abs() < 1e-9);
-        assert!((steps[1].2 - 1.0 / 3.0).abs() < 1e-9);
-        assert!((steps[2].2 - 0.5).abs() < 1e-9);
-    }
-}
+mod tests;
