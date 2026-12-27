@@ -35,8 +35,11 @@ pub(in crate::cli) struct StartArgs {
     /// Open a background tab with this name instead of a detached pane
     #[arg(long, value_name = "NAME", value_parser = NonEmptyStringValueParser::new())]
     pub(super) tab: Option<String>,
+    /// Open in a minimized floating layer in the caller's tab instead of detached
+    #[arg(long, conflicts_with_all = ["tab", "split", "once"])]
+    pub(super) float: bool,
     /// Open in a split beside the caller instead of detached (auto: right first, then below)
-    #[arg(long, value_name = "DIRECTION", conflicts_with = "tab")]
+    #[arg(long, value_name = "DIRECTION", conflicts_with_all = ["tab", "once"])]
     pub(super) split: Option<task::SplitDirection>,
     /// Block ID to split beside instead of the caller or latest worker
     #[arg(
@@ -116,6 +119,7 @@ pub(super) fn run_start(dir: &Path, args: StartArgs) -> Result<Value> {
             cwd: &cwd,
             tab: args.tab.as_deref(),
             split,
+            float: args.float,
             once: args.once,
             result_file: args.result_file.as_deref(),
             keep_pane: args.keep_pane,

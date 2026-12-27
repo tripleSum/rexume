@@ -120,6 +120,9 @@ fn split_placement_flags_validate_conflicts_and_anchor() {
     }
     assert!(parse(&["--split", "below", "--anchor", "block:1"]).is_ok());
     assert!(parse(&["--split", "auto", "--max-splits", "2"]).is_ok());
+    assert!(parse(&["--float"]).is_ok());
+    assert!(parse(&["--float", "--split", "auto"]).is_err());
+    assert!(parse(&["--float", "--tab", "Review"]).is_err());
     assert!(parse(&["--split", "auto", "--max-splits", "0"]).is_err());
     assert!(parse(&["--max-splits", "2"]).is_err());
     assert!(parse(&["--split", "auto", "--tab", "Review"]).is_err());

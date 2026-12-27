@@ -34,6 +34,7 @@ pub struct Launch<'a> {
     pub cwd: &'a Path,
     pub tab: Option<&'a str>,
     pub split: Option<Split<'a>>,
+    pub float: bool,
     pub once: bool,
     pub result_file: Option<&'a Path>,
     pub keep_pane: bool,
@@ -116,6 +117,9 @@ pub(super) fn create(
     });
     if let Some(host) = host {
         block["host"] = json!(host);
+    }
+    if spec.float {
+        return split::create_floating(owner, session, id, block);
     }
     if let Some(split_spec) = spec.split
         && let Some(resolved) = split::resolve(store, owner, session, split_spec)?

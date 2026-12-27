@@ -264,33 +264,56 @@ pub(super) fn create(
             }
             Ok((new_block, Some(window_id.clone())))
         }
-        Resolved::Floating { window_id } => {
-            let reply = owner.rex.call(
-                "session.new_layer",
-                &json!({
-                    "session_id": session,
-                    "window_id": window_id,
-                    "idempotency_key": id,
-                    "bounds": FLOATING_BOUNDS,
-                    "focus": false,
-                    "layout": { "block": block },
-                }),
-            )?;
-            let new_block = require_str(&reply, "/block_ids/0")?;
-            let layer_id = require_str(&reply, "/layer_id")?;
-            if let Err(e) = owner.rex.call(
-                "session.set_layer_state",
-                &json!({
-                    "session_id": session,
-                    "layer_id": layer_id,
-                    "state": "minimized",
-                }),
-            ) {
-                log::debug!("could not minimize overflow floating layer {layer_id}: {e:#}");
-            }
-            Ok((new_block, Some(window_id.clone())))
-        }
+        Resolved::Floating { window_id } => spawn_floating(owner, session, id, window_id, block),
     }
+}
+
+pub(super) fn create_floating(
+    owner: &mut Caller,
+    session: &str,
+    id: &str,
+    block: Value,
+) -> Result<(String, Option<String>)> {
+    let view = owner
+        .rex
+        .call("session.view", &json!({ "session_id": session }))?;
+    let Some(window_id) = block_window(&view, &owner.block) else {
+        bail!("pane {} is detached; omit --float", owner.block);
+    };
+    spawn_floating(owner, session, id, &window_id, block)
+}
+
+fn spawn_floating(
+    owner: &mut Caller,
+    session: &str,
+    id: &str,
+    window_id: &str,
+    block: Value,
+) -> Result<(String, Option<String>)> {
+    let reply = owner.rex.call(
+        "session.new_layer",
+        &json!({
+            "session_id": session,
+            "window_id": window_id,
+            "idempotency_key": id,
+            "bounds": FLOATING_BOUNDS,
+            "focus": false,
+            "layout": { "block": block },
+        }),
+    )?;
+    let new_block = require_str(&reply, "/block_ids/0")?;
+    let layer_id = require_str(&reply, "/layer_id")?;
+    if let Err(e) = owner.rex.call(
+        "session.set_layer_state",
+        &json!({
+            "session_id": session,
+            "layer_id": layer_id,
+            "state": "minimized",
+        }),
+    ) {
+        log::debug!("could not minimize floating layer {layer_id}: {e:#}");
+    }
+    Ok((new_block, Some(window_id.to_owned())))
 }
 
 #[cfg(test)]

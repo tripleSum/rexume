@@ -132,4 +132,67 @@ fn split_auto_places_first_right_then_below_and_closes_on_release() {
         });
         assert!(block_entry(&list_blocks(), worker).is_none());
     }
+
+    verify_direct_float(&w, &owner_window);
+}
+
+fn verify_direct_float(w: &Orchestration, owner_window: &str) {
+    let call = |args: &[&str]| task(&w.server, &w.state, &w.owner, args);
+    let list_blocks = || {
+        w.server
+            .call("session.list_blocks", &json!({ "session_id": w.session }))
+    };
+    let float_out = w.state.join("f1");
+    let float_path = float_out.to_str().unwrap();
+    let floated = call(&[
+        "start",
+        "--key",
+        "f1",
+        "--title",
+        "f1",
+        "--float",
+        "--result-file",
+        float_path,
+        "--",
+        "sh",
+        "-c",
+        r#"printf '%s' "$2" > "$1""#,
+        "sh",
+        float_path,
+        "f1",
+    ]);
+    let f_id = floated["id"].as_str().unwrap().to_owned();
+    let f_worker = floated["worker"].as_str().unwrap().to_owned();
+    assert_eq!(
+        call(&["wait", &f_id, "--timeout", "15"])["state"],
+        "completed"
+    );
+    let view = w
+        .server
+        .call("session.view", &json!({ "session_id": w.session }));
+    let window = view["windows"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|win| win["window_id"] == owner_window)
+        .unwrap();
+    assert_eq!(window["focused_block_id"], w.owner);
+    let layer = window["layers"]
+        .as_array()
+        .unwrap()
+        .iter()
+        .find(|l| {
+            l["kind"] == "floating"
+                && l["blocks"]
+                    .as_array()
+                    .is_some_and(|bs| bs.iter().any(|b| b["block_id"] == f_worker))
+        })
+        .expect("--float should place the worker in a floating layer");
+    assert_eq!(layer["state"], "minimized");
+    call(&["release", &f_id]);
+    super::wait_until("the floated worker pane to close", super::WAIT, || {
+        let shown = call(&["show", &f_id]);
+        (shown["pane"]["state"] == "closed").then_some(())
+    });
+    assert!(block_entry(&list_blocks(), &f_worker).is_none());
 }
